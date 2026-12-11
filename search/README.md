@@ -31,7 +31,8 @@ Every search endpoint accepts the same envelope:
   "ids": null,
   "groupby": null,
   "metrics": null,
-  "include_hits": true
+  "include_hits": true,
+  "computed": null
 }
 ```
 
@@ -46,6 +47,7 @@ Every search endpoint accepts the same envelope:
 | `groupby` | `GroupBy[] \| null` | `null` | Group results into buckets |
 | `metrics` | `MetricAggregation[] \| null` | `null` | Compute metrics over the result set or per bucket |
 | `include_hits` | `bool` | `true` | When `false`, skip returning hits — use this for pure aggregation queries |
+| `computed` | `ComputedField[] \| null` | `null` | Values worked out for each result from the rows of one of its lists — see [Computed fields](#computed-fields) |
 
 ## Filtering
 
@@ -57,6 +59,8 @@ Filters are organized into groups. Within a group, filters combine using `filter
 | Operator | Meaning |
 | --- | --- |
 | `equals` (default) | Exact, case-insensitive match |
+| `not_equals` | Anything but an exact match |
+| `in`, `not_in` | The field holds one of (or none of) a list of values; `value` is a list |
 | `contains` | Case-insensitive wildcard match |
 | `lt`, `lte`, `gt`, `gte` | Numeric or date range |
 | `is_empty`, `is_not_empty` | Field absence / presence |
@@ -126,20 +130,21 @@ required.
 
 ### Filtering by document ID
 
-Each loan's OpenSearch document ID is its `{record_pk}|||{record_sk}` pair (three pipes
-between them). For loans, that takes the shape `loan::{veracity_loan_id}::|||loan::{data_source}::`:
+Each document has a unique `document_id`. For loans it takes the shape
+`{veracity_loan_id}|||{data_source}`:
 
 ```json
 {
   "ids": [
-    "loan::019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b::|||loan::final::",
-    "loan::019577a5-d712-7c4e-9c2f-8a3b1d7e6f50::|||loan::final::"
+    "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b|||final",
+    "019577a5-d712-7c4e-9c2f-8a3b1d7e6f50|||final"
   ]
 }
 ```
 
-The `record_pk` / `record_sk` values come back on every search response (and from the
-validations record-execution endpoints), so you can copy them straight in.
+The `document_id` value comes back on every search response (and from the
+validations record-execution endpoints as `record_document_id`), so you can copy it
+straight in.
 
 ## Pagination and sorting
 
@@ -222,7 +227,11 @@ Use `groupby` to bucket results. Multiple entries create nested aggregations.
 
 ## Metrics
 
-Available metric types: `sum`, `avg`, `min`, `max`, `count`.
+Available metric types: `sum`, `avg`, `min`, `max`, `median`, `value_count` (how many
+values the field has) and `weighted_avg` (which also takes a `weight_field`).
+
+`sum`, `avg`, `min`, `max` and `median` are exact and come back as decimal text
+(`"125000000.5"`), so no precision is lost on large amounts.
 
 Metrics may be used **with or without** `groupby`:
 - Without `groupby` — computed across all matching documents
@@ -242,6 +251,65 @@ Metrics may be used **with or without** `groupby`:
 
 If `name` is omitted, it defaults to `{field}_{metric}` (e.g. `balance_sum`).
 
+## Computed fields
+
+A computed field is a value worked out for each result, at the time of the search, from
+the rows of one of its lists — for example how many borrowers a loan has, or the average
+FICO across them. Nothing has to be stored for it.
+
+```json
+{
+  "computed": [
+    { "name": "borrower_count", "list": "borrower", "metric": "count" },
+    { "name": "avg_fico", "list": "borrower", "field": "fico", "metric": "avg" },
+    {
+      "name": "weighted_fico",
+      "list": "borrower",
+      "field": "fico",
+      "metric": "weighted_avg",
+      "weight_field": "income"
+    }
+  ],
+  "fields": ["loan_number"]
+}
+```
+
+Every entry takes `name` (the key the value comes back under — lowercase letters, digits
+and underscores), `list` (the list to read) and `metric`:
+
+| `metric` | Also takes | Gives, for each result |
+| --- | --- | --- |
+| `count` | — | The number of rows in the list |
+| `sum` | `field` | The total of the field across the rows |
+| `avg` | `field` | The average across the rows |
+| `min` | `field` | The smallest value |
+| `max` | `field` | The largest value |
+| `median` | `field` | The middle value |
+| `weighted_avg` | `field`, `weight_field` | The field averaged across the rows, weighted by another field on the row |
+
+Each value appears on every result under its `name`:
+
+```json
+{
+  "response_type": "hits",
+  "total": 2,
+  "results": [
+    { "loan_number": "L-000123", "borrower_count": 2, "avg_fico": "712.5", "weighted_fico": "718.25" },
+    { "loan_number": "L-000456", "borrower_count": 0, "avg_fico": null, "weighted_fico": null }
+  ]
+}
+```
+
+- A `count` is a whole number, and `0` when the list is empty.
+- Every other value is exact and comes back as decimal text. It is `null` when no row
+  holds a number.
+- A computed `name` can be used as a metric's `field` (or `weight_field`) and as a
+  `groupby` field of type `string`, `histogram` or `range` — for example the total number
+  of borrowers across the loans, or loans grouped by how many borrowers they have.
+- Only a `count` can be used in a filter, with `equals`, `not_equals`, `lt`, `lte`, `gt`
+  or `gte` and a whole number: `{ "field": "borrower_count", "value": "2", "operator": "gte" }`.
+- A computed field cannot be used in `sort`.
+
 ## Response shapes
 
 Responses are discriminated by `response_type`. There are three shapes.
@@ -256,7 +324,7 @@ Returned when there is no `groupby` and no top-level `metrics`.
   "total": 2,
   "results": [
     {
-      "opensearch_id": "loan::019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b::|||loan::final::",
+      "document_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b|||final",
       "opensearch_score": 1.0,
       "loan_number": "L-000123",
       "status": "active",
@@ -264,7 +332,7 @@ Returned when there is no `groupby` and no top-level `metrics`.
       "state": "CA"
     },
     {
-      "opensearch_id": "loan::019577a5-d712-7c4e-9c2f-8a3b1d7e6f50::|||loan::final::",
+      "document_id": "019577a5-d712-7c4e-9c2f-8a3b1d7e6f50|||final",
       "opensearch_score": 0.8,
       "loan_number": "L-000456",
       "status": "active",
@@ -289,8 +357,8 @@ Returned when `groupby` is specified.
       "key": "Acme Lending",
       "doc_count": 312,
       "metrics": {
-        "total_balance": { "agg_type": "sum", "value": 78000000.0 },
-        "avg_balance":   { "agg_type": "avg", "value": 250000.0 }
+        "total_balance": { "agg_type": "sum", "value": "78000000" },
+        "avg_balance":   { "agg_type": "avg", "value": "250000" }
       },
       "children": []
     }
@@ -309,7 +377,7 @@ Nested `groupby` populates `children`:
     {
       "key": "Acme Lending",
       "doc_count": 312,
-      "metrics": { "total_balance": { "agg_type": "sum", "value": 78000000.0 } },
+      "metrics": { "total_balance": { "agg_type": "sum", "value": "78000000" } },
       "children": [
         { "key": "2024-01", "doc_count": 95,  "metrics": { }, "children": [] },
         { "key": "2024-02", "doc_count": 217, "metrics": { }, "children": [] }
@@ -328,9 +396,9 @@ Returned when `metrics` are specified without `groupby`.
   "response_type": "metric",
   "total": 500,
   "results": {
-    "total_balance": { "agg_type": "sum",   "value": 125000000.0 },
-    "avg_balance":   { "agg_type": "avg",   "value": 250000.0 },
-    "min_rate":      { "agg_type": "min",   "value": 3.25 }
+    "total_balance": { "agg_type": "sum",   "value": "125000000" },
+    "avg_balance":   { "agg_type": "avg",   "value": "250000" },
+    "min_rate":      { "agg_type": "min",   "value": "3.25" }
   }
 }
 ```
