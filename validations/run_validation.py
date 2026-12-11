@@ -99,7 +99,6 @@ def main() -> None:
             "filter_groups": [],
         },
         "runReason": "manual",
-        "emailNotifications": [],
     }
 
     run_url = f"{base_url}/validations/executions/{MODEL_TYPE}/run"

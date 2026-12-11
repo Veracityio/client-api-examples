@@ -10,11 +10,14 @@ collateral, remittances, …) and retrieve per-record results. The high-level fl
    records (`recordFilter.ids`) to apply them to. You get back an `Execution` with an
    `executionId`.
 3. **Poll** the execution until status is `completed`.
-4. **List** per-loan summaries for the execution (pass / fail / skip counts).
-5. **Drill into** any loan with failures to see the per-rule outcomes.
-6. **Enrich** each failed rule with the loan's actual values for the model fields the
-   rule referenced (so you can answer "why did this rule fail?" — not just "which
-   rule").
+4. **List** per-loan summaries for the execution (passed / flagged / skipped counts).
+5. **Drill into** any flagged loan to see the per-rule outcomes.
+6. **Enrich** each flagged rule with the loan's actual values for the model fields the
+   rule referenced (so you can answer "why did this rule flag the loan?" — not just
+   "which rule").
+
+The API names a flagged result `failed`: `failed_rules`, `failed_rule_count`,
+`failureCount` and `"outcome": "failed"` are the flagged ones.
 
 For this demo we use the **`kkr-validations`** rule set
 (`42054406-1bac-4e20-a6d5-6f7c22f59fa3`), which is seeded into anubis from
@@ -33,7 +36,7 @@ get_loan_results.py      (steps 4-6: list summaries → drill into worst → enr
 ```
 
 `get_loan_results.py` reads the executionId from `run_validation.output.json` and
-auto-picks the loan with the most failed rules to drill into — no IDs to copy by hand.
+auto-picks the loan with the most flagged rules to drill into — no IDs to copy by hand.
 
 ## Endpoints
 
@@ -62,12 +65,12 @@ auto-picks the loan with the most failed rules to drill into — no IDs to copy 
     "ids": [],
     "filter_groups": []
   },
-  "runReason": "manual",
-  "emailNotifications": []
+  "runReason": "manual"
 }
 ```
 
 Notes:
+
 - `recordFilter` accepts the same filter-group DSL as the search endpoints
   (see [`../search/README.md`](../search/README.md)). It also accepts a plain list of record
   `ids` to target a specific set of records. An empty filter + empty `ids` runs against
@@ -117,7 +120,7 @@ see in [`../mappings.py`](../mappings.py).
 `GET /validations/record-executions?execution_id={id}&limit={n}`
 
 Returns one summary row per loan that was validated under the execution, with the
-pass/fail/skip counts at the rule level. This is the same listing yoshi shows on the
+passed/flagged/skipped counts at the rule level. This is the same listing yoshi shows on the
 execution detail page.
 
 ```json
@@ -127,8 +130,7 @@ execution detail page.
     {
       "execution_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b",
       "model_type": "Loan",
-      "record_pk": "loan::abc-123::",
-      "record_sk": "loan::final::",
+      "record_document_id": "abc-123|||final",
       "total_rule_count": 101,
       "passed_rule_count": 92,
       "failed_rule_count": 8,
@@ -142,7 +144,7 @@ execution detail page.
 | Query param | Required | Description |
 | --- | --- | --- |
 | `execution_id` | no | Filter to one execution. Omit to list across all executions. |
-| `record_pk` / `record_sk` | no | Narrow to a single record's results. |
+| `record_document_id` | no | Narrow to a single record's results. |
 | `limit` | no | Page size cap. |
 
 > **Heads up:** both this listing endpoint and the `/detail` endpoint below read from
@@ -153,19 +155,18 @@ execution detail page.
 
 ## Request: drill into a single loan's per-rule outcomes
 
-`GET /validations/record-executions/detail?record_pk={pk}&record_sk={sk}&execution_id={id}`
+`GET /validations/record-executions/detail?record_document_id={id}&execution_id={id}`
 
-Returns the full per-rule outcomes (passed / failed / skipped lists with the rule
+Returns the full per-rule outcomes (passed / flagged / skipped lists with the rule
 definition, message, priority, and the model fields the rule referenced) for a single
-loan under a specific execution. Use this to inspect WHY a loan with failures in the
-listing above failed.
+loan under a specific execution. Use this to inspect WHY a loan in the listing above
+was flagged.
 
 ```json
 {
   "execution_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b",
   "model_type": "Loan",
-  "record_pk": "loan::abc-123::",
-  "record_sk": "loan::final::",
+  "record_document_id": "abc-123|||final",
   "total_rule_count": 101,
   "passed_rule_count": 92,
   "failed_rule_count": 8,
@@ -187,33 +188,34 @@ listing above failed.
 }
 ```
 
-## Enriching failed rules with loan values
+## Enriching flagged rules with loan values
 
 The `/detail` response tells you WHICH model fields each rule referenced (`variables`),
 but not what those fields were actually set to on the loan. Yoshi solves this on the
 rule-detail view by hitting the loan search API a second time, scoped to that one loan,
-with `fields` set to every variable any failed rule mentioned.
+with `fields` set to every variable any flagged rule mentioned.
 
 The two API calls look like this:
 
 ```
-GET /validations/record-executions/detail?record_pk=...&record_sk=...&execution_id=...
+GET /validations/record-executions/detail?record_document_id=...&execution_id=...
    → response.failed_rules[*].variables  e.g. ["qualifying_fico", "desk"]
 
 POST /loan-services/loans/search
    {
-     "ids": ["<record_pk>|||<record_sk>"],
+     "ids": ["<record_document_id>"],
      "fields": ["qualifying_fico", "desk"],
      "size": 1
    }
    → response.results[0]  e.g. { "qualifying_fico": null, "desk": "Investor" }
 ```
 
-The OpenSearch document id is the concatenation `{record_pk}|||{record_sk}` (with three
-pipes as the separator), so you can target exactly the loan you just drilled into.
+The record's `record_document_id` is the document's `document_id` directly (for loans,
+`{veracity_loan_id}|||{data_source}`), so you can target exactly the loan you just
+drilled into.
 
-`get_loan_results.py` collects the union of every failed rule's `variables`, fires that
-search once, and then attaches a `values` object onto each failed rule by walking the
+`get_loan_results.py` collects the union of every flagged rule's `variables`, fires that
+search once, and then attaches a `values` object onto each flagged rule by walking the
 dotted path into the returned loan document:
 
 ```json
@@ -296,7 +298,6 @@ def main() -> None:
         "ruleSetIds": [RULE_SET_ID],
         "recordFilter": {"data_source": DATA_SOURCE, "ids": loan_ids, "filter_groups": []},
         "runReason": "manual",
-        "emailNotifications": [],
     }
     run_url = f"{base_url}/validations/executions/{MODEL_TYPE}/run"
     run_resp = requests.post(run_url, json=run_body, headers=headers, timeout=60)
@@ -322,9 +323,9 @@ if __name__ == "__main__":
 ## Example: list loan results + drill into the worst + enrich with loan values
 
 [`get_loan_results.py`](./get_loan_results.py) — reads the executionId from
-`run_validation.output.json`, lists every loan's pass/fail/skip counts, drills into the
-loan with the most failed rules, then asks the loan search API for the actual values of
-every model field any failed rule referenced and attaches those values back onto each
+`run_validation.output.json`, lists every loan's passed/flagged/skipped counts, drills into the
+loan with the most flagged rules, then asks the loan search API for the actual values of
+every model field any flagged rule referenced and attaches those values back onto each
 rule.
 
 ```python
@@ -396,11 +397,11 @@ def main() -> None:
 
     items = sorted(results["items"], key=lambda r: r["failed_rule_count"], reverse=True)
     print(f"\n{results['count']} loan(s) under execution {execution_id}\n")
-    print(f"  {'record_pk':<40}  {'total':>6}  {'passed':>6}  {'failed':>6}  {'skipped':>7}")
+    print(f"  {'record_document_id':<40}  {'total':>6}  {'passed':>6}  {'failed':>6}  {'skipped':>7}")
     print(f"  {'-' * 40}  {'-' * 6}  {'-' * 6}  {'-' * 6}  {'-' * 7}")
     for r in items:
         print(
-            f"  {r['record_pk']:<40}  "
+            f"  {r['record_document_id']:<40}  "
             f"{r['total_rule_count']:>6}  "
             f"{r['passed_rule_count']:>6}  "
             f"{r['failed_rule_count']:>6}  "
@@ -416,8 +417,7 @@ def main() -> None:
         detail = requests.get(
             detail_url,
             params={
-                "record_pk": worst["record_pk"],
-                "record_sk": worst["record_sk"],
+                "record_document_id": worst["record_document_id"],
                 "execution_id": execution_id,
             },
             headers=headers,
@@ -431,7 +431,7 @@ def main() -> None:
             enrich_resp = requests.post(
                 f"{base_url}/loan-services/loans/search",
                 json={
-                    "ids": [f"{worst['record_pk']}|||{worst['record_sk']}"],
+                    "ids": [worst["record_document_id"]],
                     "fields": all_vars,
                     "size": 1,
                 },
@@ -444,7 +444,7 @@ def main() -> None:
         for r in detail["failed_rules"]:
             r["values"] = {v: get_nested(loan_doc, v) for v in r["variables"]}
 
-        print(f"\nFailed rules for {worst['record_pk']} ({len(detail['failed_rules'])}):")
+        print(f"\nFailed rules for {worst['record_document_id']} ({len(detail['failed_rules'])}):")
         for r in detail["failed_rules"]:
             print(f"\n  rule_id:         {r['rule_id']}")
             print(f"  rule_set_name:   {r['rule_set_name']}")
