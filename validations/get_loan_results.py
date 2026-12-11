@@ -93,11 +93,13 @@ def main() -> None:
 
     items = sorted(results["items"], key=lambda r: r["failed_rule_count"], reverse=True)
     print(f"\n{results['count']} loan(s) under execution {execution_id}\n")
-    print(f"  {'record_pk':<40}  {'total':>6}  {'passed':>6}  {'failed':>6}  {'skipped':>7}")
+    print(
+        f"  {'record_document_id':<40}  {'total':>6}  {'passed':>6}  {'failed':>6}  {'skipped':>7}"
+    )
     print(f"  {'-' * 40}  {'-' * 6}  {'-' * 6}  {'-' * 6}  {'-' * 7}")
     for r in items:
         print(
-            f"  {r['record_pk']:<40}  "
+            f"  {r['record_document_id']:<40}  "
             f"{r['total_rule_count']:>6}  "
             f"{r['passed_rule_count']:>6}  "
             f"{r['failed_rule_count']:>6}  "
@@ -115,8 +117,7 @@ def main() -> None:
     # ─── Step 5: drill into the worst-failing loan ──────────────────────────────
     detail_url = f"{base_url}/validations/record-executions/detail"
     detail_params = {
-        "record_pk": worst["record_pk"],
-        "record_sk": worst["record_sk"],
+        "record_document_id": worst["record_document_id"],
         "execution_id": execution_id,
     }
     dump(f"GET {detail_url}", detail_params)
@@ -133,10 +134,9 @@ def main() -> None:
     all_vars = sorted({v for r in detail["failed_rules"] for v in r["variables"]})
     loan_doc: dict = {}
     if all_vars:
-        opensearch_id = f"{worst['record_pk']}|||{worst['record_sk']}"
         enrich_url = f"{base_url}/loan-services/loans/search"
         enrich_body = {
-            "ids": [opensearch_id],
+            "ids": [worst["record_document_id"]],
             "fields": all_vars,
             "size": 1,
         }
@@ -151,7 +151,9 @@ def main() -> None:
         r["values"] = {v: get_nested(loan_doc, v) for v in r["variables"]}
 
     # ─── Print the enriched failure breakdown ──────────────────────────────────
-    print(f"\nFailed rules for {worst['record_pk']} ({len(detail['failed_rules'])}):")
+    print(
+        f"\nFailed rules for {worst['record_document_id']} ({len(detail['failed_rules'])}):"
+    )
     for r in detail["failed_rules"]:
         print(f"\n  rule_id:         {r['rule_id']}")
         print(f"  rule_set_name:   {r['rule_set_name']}")
