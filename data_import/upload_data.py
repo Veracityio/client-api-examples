@@ -36,7 +36,7 @@ from auth.service_account import get_service_access_token
 FILE_PATH = "MainPositionSubset.xlsx"  # at the root of api_docs/
 WORKBOOK_NAME = "MainPositionLateNight"  # Must reference a workbook published via create_workbook.py
 WORKBOOK_VERSION = "1"  # Published workbook version
-DATA_SOURCE = "final"  # e.g. "final" for loans, "daily" for remittances
+DATA_SOURCE = "seller"  # where the data came from; never "current"
 # ──────────────────────────────────────────────────────────────────────────────
 
 

@@ -38,12 +38,12 @@ from auth.service_account import get_service_access_token
 # variables loaded from api_docs/.env.
 
 MODEL_TYPE = "Loan"  # which Veracity model to validate
-DATA_SOURCE = "final"  # required for Loan / Remittance
+DATA_SOURCE = "current"  # which of a loan's records to validate
 RULE_SET_ID = "42054406-1bac-4e20-a6d5-6f7c22f59fa3"  # kkr-validations
 POLL_INTERVAL_SECONDS = 3
 
 # Same OpenSearch filter shape used in search/query_loans.py — pick which loans to
-# validate. Leave `filter_groups` empty to validate every loan in the data source.
+# validate. Leave `filter_groups` empty to validate every loan.
 LOAN_FILTER = {
     "filter_groups": [
         {

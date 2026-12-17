@@ -61,7 +61,7 @@ auto-picks the loan with the most flagged rules to drill into — no IDs to copy
   "description": "Kicked off from api_docs/validations/run_validation.py",
   "ruleSetIds": ["42054406-1bac-4e20-a6d5-6f7c22f59fa3"],
   "recordFilter": {
-    "data_source": "final",
+    "data_source": "current",
     "ids": [],
     "filter_groups": []
   },
@@ -74,9 +74,13 @@ Notes:
 - `recordFilter` accepts the same filter-group DSL as the search endpoints
   (see [`../search/README.md`](../search/README.md)). It also accepts a plain list of record
   `ids` to target a specific set of records. An empty filter + empty `ids` runs against
-  every loan in the data source.
-- For `Loan` and `Remittance` model types, `data_source` is required
-  (e.g. `final` for loans, `daily` for remittances).
+  every loan's record of the data source.
+- For loans, `data_source` says which of a loan's records to validate (see
+  [A loan's records](../search/README.md#a-loans-records)). `current`, the default,
+  is the loan's working record. Any other data source validates each loan's newest
+  record of that source, a `final` included. A record written in the last minute or so
+  may not be picked up yet as the newest.
+- For `Remittance`, `data_source` is required (e.g. `daily`).
 
 ## Response: `Execution`
 
@@ -130,7 +134,7 @@ execution detail page.
     {
       "execution_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b",
       "model_type": "Loan",
-      "record_document_id": "abc-123|||final",
+      "record_document_id": "abc-123|||current",
       "total_rule_count": 101,
       "passed_rule_count": 92,
       "failed_rule_count": 8,
@@ -166,7 +170,7 @@ was flagged.
 {
   "execution_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b",
   "model_type": "Loan",
-  "record_document_id": "abc-123|||final",
+  "record_document_id": "abc-123|||current",
   "total_rule_count": 101,
   "passed_rule_count": 92,
   "failed_rule_count": 8,
@@ -211,8 +215,10 @@ POST /loan-services/loans/search
 ```
 
 The record's `record_document_id` is the document's `document_id` directly (for loans,
-`{veracity_loan_id}|||{data_source}`), so you can target exactly the loan you just
-drilled into.
+`{veracity_loan_id}|||{data_source}`), so for a run on `current` you can target exactly
+the loan you just drilled into. Loan search reads Current only: for a run on another
+data source, each result also carries the validated record's `as_of_dt`, and the record
+is read by that date (see [A loan's records](../search/README.md#a-loans-records)).
 
 `get_loan_results.py` collects the union of every flagged rule's `variables`, fires that
 search once, and then attaches a `values` object onto each flagged rule by walking the
@@ -255,7 +261,7 @@ from auth.service_account import get_service_access_token
 
 # ─── GLOBAL CONFIG ────────────────────────────────────────────────────────────
 MODEL_TYPE = "Loan"
-DATA_SOURCE = "final"
+DATA_SOURCE = "current"
 RULE_SET_ID = "42054406-1bac-4e20-a6d5-6f7c22f59fa3"   # kkr-validations
 POLL_INTERVAL_SECONDS = 3
 

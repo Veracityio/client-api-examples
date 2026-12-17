@@ -17,6 +17,31 @@ field names available on the documents change.
 Other tenant-facing endpoints that accept the same DSL include collateral, remittances,
 and trades — see the Swagger spec for the full list.
 
+## A loan's records
+
+A loan holds more than one record, told apart by `data_source`:
+
+| Record | `data_source` | What it is |
+| --- | --- | --- |
+| Current | `current` | The loan's working record. One per loan, kept up to date as files are imported and as the loan is edited or recalculated |
+| A source record | the source's name, e.g. `seller` or `servicing_monthly` | What one data source reported for the loan on one as-of date. A loan has one per data source and as-of date |
+| A Final | `final` | An approved copy of Current for one as-of date |
+
+**Loan search reads Current.** `POST /loan-services/loans/search` answers one result per
+loan, its Current record, so no `data_source` filter is needed.
+
+**A source record or a Final is read by its as-of date:**
+
+```
+GET {base_url}/loan-services/loans/{veracity_loan_id}/data-source/{data_source}?as_of_dt=2026-11-30
+```
+
+- The response is the loan's record of that data source dated that day, or `404` when
+  it has none.
+- `as_of_dt` is required for every data source but `current`. Current has no as-of date
+  to pick: `GET .../data-source/current` reads it, and sending `as_of_dt` with it is
+  refused (`422`).
+
 ## Request body
 
 Every search endpoint accepts the same envelope:
@@ -130,14 +155,14 @@ required.
 
 ### Filtering by document ID
 
-Each document has a unique `document_id`. For loans it takes the shape
-`{veracity_loan_id}|||{data_source}`:
+Each document has a unique `document_id`. A loan search result is the loan's Current,
+so its id is `{veracity_loan_id}|||current`:
 
 ```json
 {
   "ids": [
-    "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b|||final",
-    "019577a5-d712-7c4e-9c2f-8a3b1d7e6f50|||final"
+    "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b|||current",
+    "019577a5-d712-7c4e-9c2f-8a3b1d7e6f50|||current"
   ]
 }
 ```
@@ -324,7 +349,7 @@ Returned when there is no `groupby` and no top-level `metrics`.
   "total": 2,
   "results": [
     {
-      "document_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b|||final",
+      "document_id": "019577a5-c8f5-7b9e-8b3a-1c2d3e4f5a6b|||current",
       "opensearch_score": 1.0,
       "loan_number": "L-000123",
       "status": "active",
@@ -332,7 +357,7 @@ Returned when there is no `groupby` and no top-level `metrics`.
       "state": "CA"
     },
     {
-      "document_id": "019577a5-d712-7c4e-9c2f-8a3b1d7e6f50|||final",
+      "document_id": "019577a5-d712-7c4e-9c2f-8a3b1d7e6f50|||current",
       "opensearch_score": 0.8,
       "loan_number": "L-000456",
       "status": "active",
