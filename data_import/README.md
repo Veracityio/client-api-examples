@@ -105,13 +105,17 @@ to S3. A 200 response means the upload succeeded.
   "mappings": [
     "SET @tenant_loan_id = @lms_loan_id",
     "SET @seller_name = @seller_code",
-    "SET @origination_dt = @orig_date"
+    "SET @origination_dt = @orig_date",
+    "SET @as_of_dt = @as_of_date"
   ]
 }
 ```
 
 The right-hand side references a source column from your file; the left-hand side names
 a Veracity field.
+
+A loan workbook's mappings must set `as_of_dt`, the date the row's data is as of. Every
+loan row is stored under its as-of date, and a row without one is not imported.
 
 | Param | Required | Description |
 | --- | --- | --- |
@@ -283,7 +287,7 @@ status in the Veracity UI.
 ```json
 {
   "workbooks": [
-    { "workbookName": "MainPosition", "workbookVersion": "1", "dataSource": "final" }
+    { "workbookName": "MainPosition", "workbookVersion": "1", "dataSource": "seller" }
   ],
   "fileName": "loans.xlsx",
   "fileSize": 1048576,
@@ -296,7 +300,7 @@ status in the Veracity UI.
 | `workbooks` | yes | One or more workbook references this file should be mapped against |
 | `workbooks[].workbookName` | yes | Name of a published workbook |
 | `workbooks[].workbookVersion` | no (defaults `"1"`) | Published version |
-| `workbooks[].dataSource` | yes | e.g. `final` for loans, `daily` for remittances |
+| `workbooks[].dataSource` | yes | Where the file's data came from: for loans one of your Loan data sources (e.g. `seller`, `servicing_monthly`), never `current`; `daily` for remittances |
 | `fileName` | yes | Original filename, including extension |
 | `fileSize` | yes (for `simpleUpload: false`) | Size in bytes |
 | `simpleUpload` | no (defaults `true`) | When `false`, returns multipart upload metadata |
@@ -326,6 +330,14 @@ x-amz-server-side-encryption: AES256
 Once S3 returns 200, the upload has been handed off to the pipeline. Track processing
 status from the Veracity UI.
 
+### What a loan upload writes
+
+Each row becomes the loan's record of the upload's `dataSource` for the row's as-of date.
+Veracity then brings the loan's Current, its working record, up to date from its data
+sources. An upload never writes Current itself, which is why `current` is refused as a
+`dataSource`. How to read each record is in
+[A loan's records](../search/README.md#a-loans-records).
+
 ### Example
 
 [`upload_data.py`](./upload_data.py) — initiate + S3 PUT, configured via global
@@ -349,7 +361,7 @@ from auth.service_account import get_service_access_token
 FILE_PATH = "MainPositionSubset.xlsx"
 WORKBOOK_NAME = "MainPosition"
 WORKBOOK_VERSION = "1"
-DATA_SOURCE = "final"
+DATA_SOURCE = "seller"
 # ──────────────────────────────────────────────────────────────────────────────
 
 
